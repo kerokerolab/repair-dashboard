@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>維修派勤營運儀表板</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    body { font-family: "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif; }
+    .chart-box { width: 100%; height: 340px; }
+    .heatmap-box { width: 100%; height: 320px; }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+
+  <!-- ==================== 1. 未連線空白鎖定畫面 ==================== -->
+  <div id="auth-screen" class="min-h-screen flex items-center justify-center p-4 bg-slate-100">
+    <div class="w-full max-w-md bg-white rounded-2xl shadow-lg border border-slate-200 p-7">
+      <div class="flex items-center gap-3 mb-5">
+        <div class="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold text-slate-900">營運儀表板資料連線</h1>
+          <p class="text-xs text-slate-500">本頁面不含任何資料，請輸入授權來源以載入</p>
+        </div>
+      </div>
+
+      <form id="auth-form" class="space-y-4">
+        <div>
+          <label for="input-gas-url" class="block text-xs font-semibold text-slate-700 mb-1">Google Apps Script 網頁應用程式網址</label>
+          <input id="input-gas-url" type="url" required placeholder="https://script.google.com/macros/s/.../exec"
+            class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-800 focus:border-transparent" />
+        </div>
+
+        <div>
+          <label for="input-token" class="block text-xs font-semibold text-slate-700 mb-1">存取密碼（Access Token）</label>
+          <div class="relative">
+            <input id="input-token" type="password" required placeholder="請輸入 GAS 設定的存取密碼"
+              class="w-full px-3 py-2 pr-14 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-800 focus:border-transparent" />
+            <button type="button" id="btn-toggle-pw" class="absolute right-2.5 top-2 text-xs text-slate-500 hover:text-slate-800">顯示</button>
+          </div>
+        </div>
+
+        <label class="flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+          <input id="input-remember" type="checkbox" checked class="rounded border-slate-300 text-slate-900 focus:ring-slate-800" />
+          <span>記住在此瀏覽器本機（僅存於 localStorage，不會上傳）</span>
+        </label>
+
+        <div id="auth-error" class="hidden text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-2.5"></div>
+
+        <button id="btn-connect" type="submit"
+          class="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-lg transition flex items-center justify-center gap-2 disabled:opacity-50">
+          <span id="btn-connect-text">連線並載入儀表板</span>
+        </button>
+      </form>
+
+      <!-- 本機離線測試 / 拖拉 Excel -->
+      <div class="mt-6 pt-5 border-t border-slate-200">
+        <p class="text-xs text-slate-500 mb-2 text-center">或暫時使用本機檔案離線檢視（不上傳伺服器）</p>
+        <label id="drop-zone" for="input-xlsx"
+          class="flex flex-col items-center justify-center w-full py-3.5 px-3 border-2 border-dashed border-slate-300 rounded-xl cursor-pointer hover:border-slate-500 hover:bg-slate-50 transition text-center">
+          <span class="text-xs font-medium text-slate-600">點擊選擇或拖拉本機 <code class="bg-slate-100 px-1 rounded">.xlsx</code> 資料庫檔案</span>
+          <input id="input-xlsx" type="file" accept=".xlsx,.xls" class="hidden" />
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 2. 儀表板主畫面（預設隱藏） ==================== -->
+  <div id="dashboard-app" class="hidden">
+    <!-- Top Navbar -->
+    <header class="bg-slate-900 text-white sticky top-0 z-30 shadow-sm">
+      <div class="max-w-[1440px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <span class="font-bold text-base tracking-wide">維修派勤營運儀表板</span>
+          <span id="source-badge" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-700 text-slate-200">已連線</span>
+          <span id="updated-at" class="text-xs text-slate-400 hidden sm:inline"></span>
+        </div>
+        <div class="flex items-center gap-2 text-xs">
+          <button id="btn-refresh" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 transition">重新整理</button>
+          <button id="btn-share-modal" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 transition">安全分享連結</button>
+          <button id="btn-switch-source" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 transition">切換來源</button>
+          <button id="btn-logout" class="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-medium transition">清除憑證並登出</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="max-w-[1440px] mx-auto px-4 py-5 space-y-5">
+      <!-- 全域篩選列 -->
+      <section class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="flex items-center gap-2">
+            <h2 class="text-sm font-bold text-slate-800">全域過濾條件</h2>
+            <span id="active-filter-hint" class="text-xs text-slate-500"></span>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5 text-xs">
+            <button data-preset="7" class="preset-btn px-2.5 py-1 rounded-md border border-slate-200 hover:bg-slate-100">近 7 天</button>
+            <button data-preset="30" class="preset-btn px-2.5 py-1 rounded-md border border-slate-200 hover:bg-slate-100">近 30 天</button>
+            <button data-preset="90" class="preset-btn px-2.5 py-1 rounded-md border border-slate-200 hover:bg-slate-100">近 90 天</button>
+            <button data-preset="all" class="preset-btn px-2.5 py-1 rounded-md border border-slate-800 bg-slate-800 text-white">全部期間</button>
+            <button id="btn-reset-filters" class="ml-1 px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium">重設條件</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-2.5 text-xs">
+          <div>
+            <label class="block text-slate-500 mb-1">起始日期</label>
+            <input id="f-start" type="date" class="w-full px-2 py-1.5 border border-slate-300 rounded-lg bg-white" />
+          </div>
+          <div>
+            <label class="block text-slate-500 mb-1">結束日期</label>
+            <input id="f-end" type="date" class="w-full px-2 py-1.5 border border-slate-300 rounded-lg bg-white" />
+          </div>
+          <div>
+            <label class="block text-slate-500 mb-1">縣市</label>
+            <select id="f-city" class="w-full px-2 py-1.5 border border-slate-300 rounded-lg bg-white"><option value="">全部縣市</option></select>
+          </div>
+          <div>
+            <label class="block text-slate-500 mb-1">行政區</label>
+            <select id="f-dist" class="w-full px-2 py-1.5 border border-slate-300 rounded-lg bg-white"><option value="">全部行政區</option></select>
+          </div>
+          <div>
+            <label class="block text-slate-500 mb-1">故障設備大類</label>
+            <select id="f-cat" class="w-full px-2 py-1.5 border border-slate-300 rounded-lg bg-white"><option value="">全部類別</option></select>
+          </div>
+          <div>
+            <label class="block text-slate-500 mb-1">錯誤代碼</label>
+            <select id="f-ec" class="w-full px-2 py-1.5 border border-slate-300 rounded-lg bg-white"><option value="">全部代碼</option></select>
+          </div>
+          <div>
+            <label class="block text-slate-500 mb-1">重複報修門檻</label>
+            <select id="f-repeat" class="w-full px-2 py-1.5 border border-slate-300 rounded-lg bg-white">
+              <option value="1">全部門市</option>
+              <option value="2">區間內 ≥ 2 次</option>
+              <option value="3">區間內 ≥ 3 次</option>
+              <option value="5">區間內 ≥ 5 次</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-500 mb-1">涉及鈔票補回</label>
+            <select id="f-cash" class="w-full px-2 py-1.5 border border-slate-300 rounded-lg bg-white">
+              <option value="">全部</option>
+              <option value="是">僅看：是</option>
+              <option value="否">僅看：否</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-500 mb-1">門市/案號搜尋</label>
+            <input id="f-search" type="text" placeholder="關鍵字..." class="w-full px-2 py-1.5 border border-slate-300 rounded-lg bg-white" />
+          </div>
+        </div>
+      </section>
+
+      <!-- 5 KPI Cards -->
+      <section class="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm border-l-4 border-l-slate-800">
+          <div class="text-xs text-slate-500 font-medium">區間總派勤數</div>
+          <div id="kpi-total" class="text-2xl font-bold text-slate-900 mt-1">0</div>
+          <div id="kpi-daily-avg" class="text-xs text-slate-500 mt-1">日均 0.0 件</div>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm border-l-4 border-l-blue-700">
+          <div class="text-xs text-slate-500 font-medium">SCR 紙鈔循環機佔比</div>
+          <div id="kpi-scr-pct" class="text-2xl font-bold text-blue-800 mt-1">0.0%</div>
+          <div id="kpi-scr-cnt" class="text-xs text-slate-500 mt-1">0 件</div>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm border-l-4 border-l-amber-600">
+          <div class="text-xs text-slate-500 font-medium">重複報修門市數 (≥2次)</div>
+          <div id="kpi-repeat-stores" class="text-2xl font-bold text-amber-700 mt-1">0</div>
+          <div id="kpi-unique-stores" class="text-xs text-slate-500 mt-1">涵蓋 0 間門市</div>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm border-l-4 border-l-emerald-600">
+          <div class="text-xs text-slate-500 font-medium">涉及鈔票補回件數</div>
+          <div id="kpi-cash" class="text-2xl font-bold text-emerald-700 mt-1">0</div>
+          <div id="kpi-cash-pct" class="text-xs text-slate-500 mt-1">佔總單數 0.0%</div>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm border-l-4 border-l-rose-600">
+          <div class="text-xs text-slate-500 font-medium">保全無法配合次數</div>
+          <div id="kpi-sec" class="text-2xl font-bold text-rose-700 mt-1">0</div>
+          <div id="kpi-sec-peak" class="text-xs text-slate-500 mt-1">最常發生：-</div>
+        </div>
+      </section>
+
+      <!-- Row 1: 日/週/月趨勢圖 -->
+      <section class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <h3 class="text-sm font-bold text-slate-800">維修派勤量趨勢與 SCR 佔比</h3>
+          <div class="inline-flex rounded-lg border border-slate-200 p-0.5 text-xs bg-slate-50">
+            <button data-gran="day" class="gran-btn px-3 py-1 rounded-md">按日</button>
+            <button data-gran="week" class="gran-btn px-3 py-1 rounded-md bg-slate-900 text-white">按週</button>
+            <button data-gran="month" class="gran-btn px-3 py-1 rounded-md">按月</button>
+          </div>
+        </div>
+        <div id="chart-trend" class="chart-box"></div>
+      </section>
+
+      <!-- Row 2: 故障大類 + 錯誤代碼 -->
+      <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-sm font-bold text-slate-800">各類故障設備佔比</h3>
+            <span class="text-[11px] text-slate-400">點擊長條可快速篩選該類別</span>
+          </div>
+          <div id="chart-cat" class="chart-box"></div>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-sm font-bold text-slate-800">前 12 大錯誤代碼分布</h3>
+            <span class="text-[11px] text-slate-400">點擊長條可快速篩選該代碼</span>
+          </div>
+          <div id="chart-ec" class="chart-box"></div>
+        </div>
+      </section>
+
+      <!-- Row 3: 重複報修門市排行 + 保全無法配合熱力圖 -->
+      <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <!-- 重複報修門市 Top 25 -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-col">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-sm font-bold text-slate-800">重複報修門市排行（前 25 名）</h3>
+            <span class="text-[11px] text-slate-400">點擊門市可展開歷史報修時間軸</span>
+          </div>
+          <div class="overflow-y-auto max-h-[320px] border border-slate-100 rounded-lg">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-slate-100 text-slate-600 sticky top-0">
+                <tr>
+                  <th class="py-2 px-2.5 text-center w-10">#</th>
+                  <th class="py-2 px-2.5">門市名稱</th>
+                  <th class="py-2 px-2.5">縣市</th>
+                  <th class="py-2 px-2.5 text-right">報修次數</th>
+                  <th class="py-2 px-2.5">最常見故障</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-repeat" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 保全無法配合 星期 × 時段 熱力圖 -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-sm font-bold text-slate-800">保全無法配合「星期 × 時段」熱力矩陣</h3>
+            <span class="text-[11px] text-slate-400">隨日期區間同步更新</span>
+          </div>
+          <div id="chart-sec-heatmap" class="heatmap-box"></div>
+        </div>
+      </section>
+
+      <!-- Row 4: 明細資料表（派勤單 / 保全事件 頁籤切換） -->
+      <section class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="inline-flex rounded-lg border border-slate-200 p-0.5 text-xs bg-slate-50">
+            <button data-tab="tickets" class="tab-btn px-3 py-1.5 rounded-md bg-slate-900 text-white font-medium">維修派勤明細 (<span id="tab-cnt-tickets">0</span>)</button>
+            <button data-tab="security" class="tab-btn px-3 py-1.5 rounded-md text-slate-600">保全無法配合明細 (<span id="tab-cnt-sec">0</span>)</button>
+          </div>
+          <div class="flex items-center gap-2 text-xs">
+            <button id="btn-export-csv" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-medium transition">匯出目前篩選結果 CSV</button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto border border-slate-200 rounded-lg">
+          <table id="detail-table" class="w-full text-xs text-left whitespace-nowrap">
+            <thead id="detail-thead" class="bg-slate-100 text-slate-700"></thead>
+            <tbody id="detail-tbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+
+        <div class="flex items-center justify-between mt-3 text-xs text-slate-600">
+          <span id="page-info">第 1 / 1 頁</span>
+          <div class="flex items-center gap-1.5">
+            <button id="btn-prev" class="px-2.5 py-1 rounded border border-slate-300 hover:bg-slate-100 disabled:opacity-40">上一頁</button>
+            <button id="btn-next" class="px-2.5 py-1 rounded border border-slate-300 hover:bg-slate-100 disabled:opacity-40">下一頁</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ==================== 3. 單店歷史報修時間軸 Modal ==================== -->
+  <div id="store-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <div>
+          <h3 id="modal-store-title" class="text-base font-bold text-slate-900">門市歷史報修時間軸</h3>
+          <p id="modal-store-sub" class="text-xs text-slate-500 mt-0.5"></p>
+        </div>
+        <button id="btn-close-store-modal" class="text-slate-400 hover:text-slate-700 text-xl leading-none px-2">&times;</button>
+      </div>
+      <div id="modal-store-body" class="p-5 overflow-y-auto space-y-3 text-xs"></div>
+    </div>
+  </div>
+
+  <!-- ==================== 4. 安全分享連結 Modal ==================== -->
+  <div id="share-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-bold text-slate-900">產生內部安全分享連結（#hash 模式）</h3>
+        <button id="btn-close-share" class="text-slate-400 hover:text-slate-700 text-xl leading-none">&times;</button>
+      </div>
+      <p class="text-xs text-slate-600 leading-relaxed">
+        此連結將連線設定編碼於網址 <code class="bg-slate-100 px-1 rounded">#config=...</code> 之後，瀏覽器不會將其傳送至 GitHub 伺服器，且開啟後會自動清除網址列參數。
+      </p>
+      <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+        <input id="share-include-token" type="checkbox" class="rounded border-slate-300" />
+        <span>連同存取密碼一併帶入（不勾選則對方只需輸入密碼即可）</span>
+      </label>
+      <div class="flex gap-2">
+        <input id="share-url-output" type="text" readonly class="flex-1 px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg font-mono" />
+        <button id="btn-copy-share" class="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg shrink-0">複製連結</button>
+      </div>
+      <p id="share-copy-msg" class="hidden text-xs text-emerald-700 font-medium">已複製到剪貼簿！</p>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
